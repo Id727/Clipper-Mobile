@@ -1,0 +1,9 @@
+{
+  "name": "clipper-download-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Server unduh video berbasis yt-dlp untuk Clipper Mobile",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

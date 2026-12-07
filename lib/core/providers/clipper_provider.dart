@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/whisper_service.dart';
 import '../services/local_llm_service.dart';
 import '../services/face_tracking_service.dart';
+import '../services/remote_download_service.dart';
 import 'theme_provider.dart';
 
 /// Pipeline steps surfaced to the UI as a checklist while analyzing a video.
@@ -144,6 +145,8 @@ class ClipperNotifier extends StateNotifier<ClipperState> {
   static const _transcribeLangKey = 'transcribe_lang';
   static const _whisperModelKey = 'whisper_model';
   static const _projectsKey = 'projects';
+  static const _serverUrlKey = 'download_server_url';
+  static const _serverKeyKey = 'download_server_key';
 
   /// Last project list that was written to disk, used to avoid redundant
   /// writes while other fields (progress, status) change constantly.
@@ -209,6 +212,75 @@ class ClipperNotifier extends StateNotifier<ClipperState> {
     _ref.read(prefsProvider).setString(_whisperModelKey, key);
     _whisperService.model = WhisperService.resolveModel(key);
     state = state.copyWith(whisperModel: key);
+  }
+
+  /// Address and API key of the Clipper Download Server (persisted).
+  String get downloadServerUrl =>
+      _ref.read(prefsProvider).getString(_serverUrlKey) ?? '';
+  String get downloadServerKey =>
+      _ref.read(prefsProvider).getString(_serverKeyKey) ?? '';
+
+  Future<void> saveDownloadServer(String url, String key) async {
+    final prefs = _ref.read(prefsProvider);
+    await prefs.setString(_serverUrlKey, url.trim());
+    await prefs.setString(_serverKeyKey, key.trim());
+  }
+
+  /// Downloads a video from a link (YouTube, TikTok, Facebook, ...) through the
+  /// Clipper Download Server, then runs the normal analysis pipeline.
+  /// Returns true when the video was downloaded and analyzed successfully.
+  Future<bool> importFromUrl(String url) async {
+    final link = url.trim();
+    final uri = Uri.tryParse(link);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+      state = state.copyWith(
+        isLoading: false,
+        statusMessage: 'Link tidak valid. Tempel link lengkap (https://...)',
+      );
+      return false;
+    }
+    try {
+      state = state.copyWith(
+        isLoading: true,
+        statusMessage: 'Menyiapkan unduhan...',
+        downloadProgress: 0.0,
+      );
+
+      final dir = await getApplicationDocumentsDirectory();
+      final id = DateTime.now().millisecondsSinceEpoch.toString();
+      final dest = File('${dir.path}/downloads/$id.mp4');
+
+      final service = RemoteDownloadService(
+        baseUrl: downloadServerUrl,
+        apiKey: downloadServerKey,
+      );
+      final result = await service.download(
+        link,
+        dest,
+        onStatus: (m) => state = state.copyWith(statusMessage: m),
+        onProgress: (p) => state = state.copyWith(downloadProgress: p),
+      );
+
+      state = state.copyWith(statusMessage: 'Membaca video...');
+      final probe = await _ffmpegService.probeVideo(result.file.path);
+
+      final source = VideoSource(
+        id: id,
+        title: result.title.isNotEmpty ? result.title : 'Video dari link',
+        pathOrUrl: link,
+        type: VideoSourceType.youtube,
+        duration: probe.duration,
+      );
+
+      await _analyzeSource(source, result.file);
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        statusMessage: 'Gagal mengunduh dari link: $e',
+      );
+      return false;
+    }
   }
 
   /// Pick a local video file from user device

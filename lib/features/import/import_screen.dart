@@ -35,6 +35,76 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     }
   }
 
+  Future<void> _onProcessLink(String url) async {
+    final notifier = ref.read(clipperProvider.notifier);
+    if (notifier.downloadServerUrl.isEmpty || notifier.downloadServerKey.isEmpty) {
+      await _showServerDialog();
+      if (!mounted) return;
+      if (notifier.downloadServerUrl.isEmpty || notifier.downloadServerKey.isEmpty) {
+        return;
+      }
+    }
+    final ok = await notifier.importFromUrl(url);
+
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const WorkspaceScreen()));
+    } else {
+      final msg = ref.read(clipperProvider).statusMessage;
+      if (msg.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: AppTheme.danger, content: Text(msg)),
+        );
+      }
+    }
+  }
+
+  Future<void> _showServerDialog() async {
+    final notifier = ref.read(clipperProvider.notifier);
+    final urlCtrl = TextEditingController(text: notifier.downloadServerUrl);
+    final keyCtrl = TextEditingController(text: notifier.downloadServerKey);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Server Unduh Link'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'Alamat server',
+                hintText: 'https://domain-anda.com:3000',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: keyCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'API key'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await notifier.saveDownloadServer(urlCtrl.text, keyCtrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final clipperState = ref.watch(clipperProvider);
@@ -164,6 +234,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                           : _GenericLoadingView(
                               key: const ValueKey('generic'),
                               statusMessage: clipperState.statusMessage,
+                              progress: clipperState.downloadProgress,
                             ),
                     )
                   : SingleChildScrollView(
@@ -171,6 +242,12 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          // Link Card
+                          _LinkCard(
+                            onSubmit: _onProcessLink,
+                            onOpenServerSettings: _showServerDialog,
+                          ),
+                          const SizedBox(height: 16),
                           // Local Video Card
                           _SourceCard(
                             icon: Icons.video_library_rounded,
@@ -315,8 +392,13 @@ class _FormatChip extends StatelessWidget {
 
 class _GenericLoadingView extends StatelessWidget {
   final String statusMessage;
+  final double progress;
 
-  const _GenericLoadingView({super.key, required this.statusMessage});
+  const _GenericLoadingView({
+    super.key,
+    required this.statusMessage,
+    this.progress = 0.0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -336,6 +418,17 @@ class _GenericLoadingView extends StatelessWidget {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (progress > 0 && progress < 1) ...[
+              const SizedBox(height: 20),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 8,
+                  color: AppTheme.primaryGold,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -683,6 +776,112 @@ class _SourceCard extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Card to paste a video link (YouTube, TikTok, Facebook, Instagram, ...).
+class _LinkCard extends StatefulWidget {
+  final void Function(String url) onSubmit;
+  final VoidCallback onOpenServerSettings;
+
+  const _LinkCard({
+    required this.onSubmit,
+    required this.onOpenServerSettings,
+  });
+
+  @override
+  State<_LinkCard> createState() => _LinkCardState();
+}
+
+class _LinkCardState extends State<_LinkCard> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text != null && text.isNotEmpty) {
+      setState(() => _controller.text = text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colors.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.link_rounded, color: AppTheme.primaryGold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tempel Link Video',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Pengaturan server',
+                icon: Icon(Icons.dns_outlined, color: colors.textSecondary),
+                onPressed: widget.onOpenServerSettings,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'YouTube, TikTok, Facebook, Instagram, dan situs lain. Video diunduh lewat server Anda, lalu dianalisis AI di perangkat.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              hintText: 'https://...',
+              suffixIcon: IconButton(
+                tooltip: 'Tempel',
+                icon: const Icon(Icons.content_paste_rounded),
+                onPressed: _paste,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 52,
+            child: ElevatedButton.icon(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                final url = _controller.text.trim();
+                if (url.isNotEmpty) widget.onSubmit(url);
+              },
+              icon: const Icon(Icons.download_rounded),
+              label: const Text('Unduh & Analisis'),
             ),
           ),
         ],
