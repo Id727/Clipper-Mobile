@@ -365,6 +365,23 @@ class ClipperNotifier extends StateNotifier<ClipperState> {
     state = state.copyWith(projects: updatedProjects);
   }
 
+  /// Saves the project to the library as early as possible (right after the
+  /// download and again after transcription) so an interrupted analysis does
+  /// not lose the video or the transcript. Existing segments are kept.
+  void _saveProgress(
+    VideoSource source,
+    File videoFile, {
+    List<WhisperWord> words = const [],
+  }) {
+    final existing = state.projects.where((p) => p.id == source.id);
+    _upsertProject(
+      source,
+      videoFile,
+      existing.isEmpty ? const <VideoSegment>[] : existing.first.segments,
+      words: words,
+    );
+  }
+
   /// Runs Local Whisper Transcription & AI Highlight Detection
   Future<void> _analyzeSource(VideoSource source, File videoFile) async {
     state = state.copyWith(
@@ -374,6 +391,7 @@ class ClipperNotifier extends StateNotifier<ClipperState> {
       analysisProgress: 0.0,
       statusMessage: 'Menyiapkan transkripsi...',
     );
+    _saveProgress(source, videoFile);
 
     var words = <WhisperWord>[];
 
@@ -434,6 +452,8 @@ class ClipperNotifier extends StateNotifier<ClipperState> {
         await _whisperService.cleanupTempAudioFile(audioFile);
       }
     }
+
+    if (words.isNotEmpty) _saveProgress(source, videoFile, words: words);
 
     state = state.copyWith(
       transcribedWords: words,
